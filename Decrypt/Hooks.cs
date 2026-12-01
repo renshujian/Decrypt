@@ -125,11 +125,15 @@ internal static class Hooks
 
         using var report = new XLTemplate("template.xlsx");
         report.AddVariable("SN", sn);
-        report.AddVariable("Limits", groups);
-        report.AddVariable("Tests", data);
+        // 模板里 Report 是父区域，参数表与测量表是它的两个子区域（Report_Limits / Report_Tests），
+        // 子区域的数据取自父区域这一项的 Limits / Tests 属性
+        report.AddVariable("Report", new[] { new ReportItem { Limits = groups, Tests = data } });
         report.Generate();
 
-        int row = 6 + data.Count;
+        var worksheet = report.Workbook.Worksheet(1);
+
+        // 曲线图贴在表格下方：参数表行数随组数变化，所以按最后一行重算锚点
+        int row = worksheet.LastRowUsed()!.RowNumber() + 2;
         int col = 2;
         for (int i = 0; i < data.Count; i++)
         {
@@ -137,8 +141,7 @@ internal static class Hooks
             plot.Add.Scatter(data[i].x, data[i].y);
             string pngName = $"{Guid.NewGuid()}.png";
             plot.SavePng(pngName, 600, 500);
-            var worksheet = report.Workbook.Worksheet(1);
-            var picture = worksheet.AddPicture(pngName).MoveTo(worksheet.Cell(row + 28 * i, col));
+            worksheet.AddPicture(pngName).MoveTo(worksheet.Cell(row + 28 * i, col));
             File.Delete(pngName);
         }
 
@@ -350,6 +353,16 @@ internal static class Hooks
         public double XDirUpperLimit { get; set; }
         public double YDirLowerLimit { get; set; }
         public double YDirUpperLimit { get; set; }
+    }
+
+    /// <summary>
+    /// 报告模板里 Report 父区域的一项：参数表（子区域 Report_Limits）用 Limits，
+    /// 测量表（子区域 Report_Tests）用 Tests。属性名必须与模板里的子区域名一致（父名_属性名）。
+    /// </summary>
+    internal class ReportItem
+    {
+        public List<LimitGroup> Limits { get; set; } = new();
+        public List<Data> Tests { get; set; } = new();
     }
 
     internal class Data

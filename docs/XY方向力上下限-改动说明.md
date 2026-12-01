@@ -9,9 +9,9 @@
 
 | 文件 | 改动 |
 |---|---|
-| `Decrypt/Hooks.cs` | 判定抽成 `Judge` / `InRange`；按 `[LimitGroups:N]` + `Report:LimitGroupMap` 读取和使用多组参数；配置缺项逐项报错 |
+| `Decrypt/Hooks.cs` | 判定抽成 `Judge` / `InRange`；按 `[LimitGroups:N]` + `Report:LimitGroupMap` 读取和使用多组参数；配置缺项逐项报错；报告改为绑定父区域 `Report`（含 `Limits` / `Tests` 两个子区域的数据），图表锚点按实际最后一行重算 |
 | `Decrypt/config.ini` | `[LimitGroup1]/[LimitGroup2]` → `[LimitGroups:0]/[LimitGroups:1]`，每组 8 项；`[Report]` 新增 `LimitGroupMap` |
-| `Decrypt/template.xlsx` | Sheet1 只删掉第 1、2 行的参数列（其余与改动前一致）；新增「参数」工作表做参数表 |
+| `Decrypt/template.xlsx` | 改为**单工作表**：参数表在上（第 4/5 行）、测量表在下（第 8/9 行）；命名区域 `Report`（父）+ `Report_Limits` / `Report_Tests`（子） |
 | `Decrypt/Decrypt.csproj` | 版本 `1.3.0` → `1.3.1` |
 
 ## 3. 判定规则
@@ -59,13 +59,31 @@ YDirUpperLimit=
 
 组数 = `[LimitGroups:0...]` 的节数，加一组就加一节（索引必须从 0 开始**连续**）。
 
-## 5. 报告版式
+## 5. 报告版式（单工作表，嵌套区域）
 
-- **Sheet1**：`B1=产品编码`、`B2={{SN}}`；第 4/5 行是测量表格（命名区域 `Tests` = `Sheet1!$B$5:$L$6`，未改动），每样品一行，列为位置/起始浮动力/位移/最终浮动力/位移/X最小力/X最大力/Y最小力/Y最大力/上下限参数组/结果；曲线图从测量表下方第 2 行开始（12 个样品时是第 18 行）、每样品间隔 28 行（本次未改）。
-- **参数**（新增工作表）：一行一组参数，列为 `参数组 / 起始浮动力下限 / 起始浮动力上限 / 最终浮动力下限 / 最终浮动力上限 / X方向力下限 / X方向力上限 / Y方向力下限 / Y方向力上限`，组数变多少就展开多少行。
-  - 命名区域 `Limits` = `参数!$B$4:$J$5`。**必须是两行**（第 4 行是模板行）：只选一行时 ClosedXML.Report 会按列横向展开。
-  - 参数表列的是**所有已配置的组**（含没有被任何样品引用的组）。
-  - 报告里「参数组」编号从 1 开始，配置索引从 0 开始。
+`template.xlsx` 只有 1 个工作表 `Sheet1`，两张表用 ClosedXML.Report 的**主从区域（subrange）**实现：
+
+| 行 | 内容 |
+|---|---|
+| 1 / 2 | `B1=产品编码`、`B2={{SN}}` |
+| 4 | 参数表表头（参数组 / 起始浮动力下限 / 起始浮动力上限 / 最终浮动力下限 / 最终浮动力上限 / X方向力下限 / X方向力上限 / Y方向力下限 / Y方向力上限） |
+| 5 | 参数表模板行 `{{item.*}}` |
+| 7 | 空行 |
+| 8 | 测量表表头（位置/起始浮动力/位移/最终浮动力/位移/X最小力/X最大力/Y最小力/Y最大力/上下限参数组/结果） |
+| 9 | 测量表模板行 `{{item.*}}` |
+
+命名区域三个（父子关系）：
+
+- `Report` = `Sheet1!$B$4:$L$12` —— **父区域**，包住两张表；最后一行（第 12 行）是库要求的「选项行」，必须为空；
+- `Report_Limits` = `Sheet1!$B$5:$J$6` —— 子区域，参数表；
+- `Report_Tests` = `Sheet1!$B$9:$L$10` —— 子区域，测量表。
+
+`Hooks` 只绑定一个变量：`report.AddVariable("Report", new[] { new ReportItem { Limits = groups, Tests = data } })`。子区域名 `Report_Limits` / `Report_Tests` 由库按「父名_属性名」解析成父项的 `Limits` / `Tests` 属性（`RangeTemplate.RenderSubrange`，取父项求值 `Report.Limits`），所以**两张表的数据都来自模板**，代码不再写单元格。
+
+- 报告里「参数组」编号从 1 开始（配置索引 0 起）；参数表列的是所有已配置的组（含未被引用的组）。
+- **曲线图锚点按实际最后一行重算**：`row = LastRowUsed().RowNumber() + 2`，每样品间隔 28 行。1 组 → `B21`，2 组 → `B22`，3 组 → `B23`，12 组 → `B32`。
+
+> 为什么不能用两个并列的顶层区域：`RangeInterpreter.EvaluateValues` 一次性收集绑定变量后逐个渲染，每块由 `TempSheetBuffer.CopyTo` 在目标位置插/删行，后渲染的区域仍按渲染前的坐标落位 → 下表表头被当模板行复制、出现 `Unknown identifier 'item'`。实测（区域形状正确、命名顺序、工作表级/工作簿级命名都试过）均不行；而**嵌套子区域**因为整棵父区域只在最后 `CopyTo` 一次，没有坐标过期问题，这也是库自带 `Subranges_*.xlsx` 的用法。
 
 ## 6. 升级 / 现场注意
 
@@ -81,17 +99,19 @@ YDirUpperLimit=
 
 | 场景 | 结果 |
 |---|---|
-| 1 组 / 2 组 / 3 组 / 12 组 | 参数表分别展开 1/2/3/12 行，限值与 `[LimitGroups:N]` 一一对应（含 `:10`、`:11` 两位数索引） |
-| 2 组 + 地图（现场形态） | 12 行 `Result`、`参数组` 列与地图一致；12 张图、第一张锚定 B18；文件名前缀随结果变化 |
+| 1 组 / 2 组 / 3 组 / 12 组 | 参数表分别展开 1/2/3/12 行，限值与 `[LimitGroups:N]` 一一对应（含 `:10`、`:11` 两位数索引），均带边框 |
+| 2 组 + 地图（现场形态） | 12 行 `Result`、`参数组` 列与地图一致；12 张图、第一张锚定 B22；文件名前缀随结果变化 |
+| 图片锚点随组数移动 | 1/2/3/12 组 → 第一张图分别在 B21/B22/B23/B32（= 最后一行 + 2） |
 | X/Y 最小值越上限、最大值低于下限、等于边界 | 均判 `fail`（旧逻辑会放过「最小值 > 最大值」这种颠倒数据） |
 | 缺/留空配置项（抽查 `InitialUpperLimit`、`FinalLowerLimit`、`YDirUpperLimit`） | 报 `config.ini 缺少 [LimitGroups:0] <键>（每组 8 项上下限都必须填数字）`，8 项共用同一段校验 |
 | `LimitGroupMap` 非法项、越界、节索引跳号 | 各自给出清晰报错 |
 | 老配置（无 `[LimitGroups:0...]`） | `未配置 [LimitGroups:0...] 上下限组` |
 
-另：`dotnet build Decrypt\Decrypt.csproj` 0 error；模板与生成的报告都能被 Excel 正常打开（无修复提示）；`Hooks.cs` 保持 UTF-8 BOM + CRLF，`config.ini` 保持 GBK 无 BOM + CRLF。
+另：`dotnet build Decrypt\Decrypt.csproj` 0 error；模板与生成的报告都用 Excel 打开验证过（1 个工作表、命名区域 `Report`/`Report_Limits`/`Report_Tests`、12 张图、无修复提示）；`Hooks.cs`、`MainWindow.xaml.cs` 保持 UTF-8 BOM + CRLF，`config.ini` 保持 GBK 无 BOM + CRLF。
 
 ## 8. 已知限制 / 后续可做
 
-- 图表锚点仍是硬编码 `6 + data.Count`（隐含「测量表从第 5 行开始」），将来若在 Sheet1 顶部再加内容会错位，可改为 `LastRowUsed().RowNumber() + 2`。
+- 模板里 `Report` 父区域的**最后一行是「选项行」，必须留空**；子区域同理（`Report_Limits` 第 6 行、`Report_Tests` 第 10 行）。在 Excel 里改模板时不要在那里填内容。
 - `LimitGroupMap` 长度比 `CsvCount` 长没问题，短了会循环复用；如需强校验可加一条「地图长度 ≥ 样品数」的检查。
-- 同一工作表里不能放两个可展开命名区域（ClosedXML.Report 0.2.10 会把第二个区域渲染坏），所以参数表放在独立的「参数」工作表。
+- 同表**并列**的多个可展开区域不可用（原因见第 5 节），因此两张表做成父子区域。
+- 单工作表只能有**一个**可展开命名区域（原因见第 5 节），参数表因此不能做成第二个区域。
