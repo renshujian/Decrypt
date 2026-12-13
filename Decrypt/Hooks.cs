@@ -282,8 +282,9 @@ internal static class Hooks
 
     /// <summary>
     /// 一个样品：由 RepeatCount 个 repeat（CSV）组成。判定规则：第 1 个 repeat 不参与结果判定，
-    /// 其余 repeat 中分别取最小的起始浮动力、最终浮动力，各自与该样品的上下限比较；位移取该最小浮动力
-    /// 所在那次 repeat 的位移。RepeatCount=1（没有其它 repeat 可判定）时退化为用第 1 个 repeat 判定。
+    /// 其余每一个 repeat 都必须同时满足起始浮动力、最终浮动力与该样品上下限的比较（&gt; 下限且 &lt; 上限），
+    /// 全部满足才算 pass，只要有一个 repeat 不合格就是 fail；RepeatCount=1（没有其它 repeat 可判定）时
+    /// 退化为用第 1 个 repeat 判定。pass 时取各 repeat 的最小值填入报告，fail 时填入不合格那次 repeat 的数值。
     /// </summary>
     internal class Sample
     {
@@ -317,6 +318,34 @@ internal static class Hooks
 
             // 第 1 个 repeat 不参与判定；只有一个 repeat 时退化用它
             int first = repeatCount > 1 ? 1 : 0;
+
+            // 第 1 个 repeat 之外的每一次 repeat 都必须同时满足起始浮动力、最终浮动力上下限，
+            // 全部满足才 pass；只要有一次不合格就 fail，并记下第一次不合格的 repeat
+            Data? failed = null;
+            for (int i = first; i < Repeats.Count; i++)
+            {
+                Data repeat = Repeats[i];
+                if (!IsForceInRange(repeat, group))
+                {
+                    failed = repeat;
+                    break;
+                }
+            }
+
+            GroupOk = failed == null;
+            Result = GroupOk ? "pass" : "fail";
+
+            if (failed != null)
+            {
+                // fail：用不合格那次 repeat 的数值填入 xlsx
+                basepoint_y = failed.basepoint_y;
+                basepoint_x = failed.basepoint_x;
+                XMax_Y = failed.XMax_Y;
+                XMax_X = failed.XMax_X;
+                return;
+            }
+
+            // pass：力值取各 repeat 的最小值，位移取该最小浮动力所在那次 repeat 的位移
             Data minInitial = Repeats[first];
             Data minFinal = Repeats[first];
             for (int i = first + 1; i < Repeats.Count; i++)
@@ -331,15 +360,17 @@ internal static class Hooks
                 }
             }
 
-            // 力值取后续 repeat 的最小值，位移取该最小浮动力所在那次 repeat 的位移
             basepoint_y = minInitial.basepoint_y;
             basepoint_x = minInitial.basepoint_x;
             XMax_Y = minFinal.XMax_Y;
             XMax_X = minFinal.XMax_X;
+        }
 
-            GroupOk = basepoint_y > group.InitialLowerLimit && basepoint_y < group.InitialUpperLimit
-                && XMax_Y > group.FinalLowerLimit && XMax_Y < group.FinalUpperLimit;
-            Result = GroupOk ? "pass" : "fail";
+        /// <summary>单次 repeat 的浮动力是否都落在上下限之内（严格大于下限、严格小于上限）</summary>
+        private static bool IsForceInRange(Data repeat, LimitGroup group)
+        {
+            return repeat.basepoint_y > group.InitialLowerLimit && repeat.basepoint_y < group.InitialUpperLimit
+                && repeat.XMax_Y > group.FinalLowerLimit && repeat.XMax_Y < group.FinalUpperLimit;
         }
     }
 }

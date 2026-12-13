@@ -96,7 +96,7 @@ var onInput = hooks.ContinueWith<Task>("Hooks.OnInput(sn, config, http)").Create
 - **扫码校验**：`OnInput` 请求 `{SiteControl:Endpoint}?data={SiteControl:MySite};{sn}`（POST、无请求体），回包 `data` 以 `;` 分隔；`data[0]=="OK"` 写 PLC 400=0，`"NG"` 弹框并写 400=1。`SiteControl:Enable=false` 时整段跳过。
 - `OnCsvCreated` 不调接口，只返回文件名；宿主按 CSV 到达顺序入队。
 - 队列满 **`SampleCount × RepeatCount`**（一个产品的 CSV 总数）后调 `GenerateReport`，**只生成报告，不调用任何上传接口**。
-- **判定规则（`Sample.Judge`，一个样品判定一次）**：每个样品的第 1 个 repeat **不参与判定**；其余 repeat 中分别取最小的起始浮动力、最终浮动力，各自与该样品的上下限比较（`>` 下限且 `<` 上限），两者都合格才算 OK；位移取该最小浮动力所在那次 repeat 的位移。`RepeatCount=1` 时没有其它 repeat 可判定，退化为用第 1 个 repeat。
+- **判定规则（`Sample.Judge`，一个样品判定一次）**：每个样品的第 1 个 repeat **不参与判定**；其余**每一次** repeat 都必须同时满足起始浮动力、最终浮动力与该样品的上下限比较（`>` 下限且 `<` 上限），全部满足才算 pass，只要有一次不满足就是 fail。填入 xlsx 的数值：pass 时分别取最小的起始浮动力、最终浮动力，位移取该最小浮动力所在那次 repeat 的位移；fail 时填入**第一次不合格的那次 repeat** 的数值。`RepeatCount=1` 时没有其它 repeat 可判定，退化为用第 1 个 repeat。
 - 报告：`SampleCount` 行数据 + `SampleCount × RepeatCount` 张图；任何一个样品 NG 则整份报告记 NG。
 - `LimitGroupMap` 现在按**样品**索引（逗号分隔，长度 = SampleCount），超出长度循环取。
 - **`SampleCount × RepeatCount` 必须等于现场每个条码实际产生的 CSV 数**，否则队列到不了阈值，而新扫码会清空队列 → 不生成任何报告、无任何提示。这是当前的静默失效点。
